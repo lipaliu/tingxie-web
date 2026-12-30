@@ -180,7 +180,7 @@ def douyin(s, link):
     raise ValueError(DY_ERROR)
 
 
-def xhs_note(data, vid):
+def xhs_note(data, vid, send=None):
     notes = (data.get("note") or {}).get("noteDetailMap") or {}
     note = (notes.get(vid) or {}).get("note") or {}
     if not note:
@@ -206,6 +206,14 @@ def xhs_note(data, vid):
     key = (video.get("consumer") or {}).get("originVideoKey")
     if key and re.fullmatch(r"[\w./-]+", key):
         urls.append("https://sns-video-bd.xhscdn.com/" + key)
+    if send:
+        send(
+            caption="\n".join(
+                dict.fromkeys(
+                    v for v in [note.get("title"), note.get("desc")] if isinstance(v, str) and v
+                )
+            )[:6000]
+        )
     title = note.get("title") or note.get("desc") or "小红书 " + vid
     return title, list(
         dict.fromkeys(
@@ -214,7 +222,7 @@ def xhs_note(data, vid):
     )
 
 
-def xiaohongshu(s, link):
+def xiaohongshu(s, link, send=None):
     for agent in (IOS, WEB):
         s.headers["User-Agent"] = agent
         with get(s, link, XHS) as r:
@@ -225,7 +233,7 @@ def xiaohongshu(s, link):
             )
             if not m:
                 continue
-            title, urls = xhs_note(state(html(r), "__INITIAL_STATE__"), m[1])
+            title, urls = xhs_note(state(html(r), "__INITIAL_STATE__"), m[1], send)
             if urls:
                 return title, urls, "https://www.xiaohongshu.com/"
     raise ValueError(XHS_ERROR)
@@ -357,6 +365,8 @@ def youtube(link, tmp, send):
         "--print",
         "before_dl:TITLE %(title)j",
         "--print",
+        "before_dl:DESC %(description)j",
+        "--print",
         "after_move:PATH %(filepath)j",
         "--match-filters",
         f"!is_live & !is_upcoming & duration<=?{MAX_SEC}",
@@ -386,6 +396,13 @@ def youtube(link, tmp, send):
             if line.startswith("TITLE "):
                 title = clean(json.loads(line[6:]))
                 send(title=title, status="下载视频", progress=0.02)
+            elif line.startswith("DESC "):
+                try:
+                    desc = json.loads(line[5:])
+                    if isinstance(desc, str):
+                        send(caption=desc[:6000])
+                except ValueError:
+                    pass
             elif line.startswith("PATH "):
                 path = Path(json.loads(line[5:])).resolve()
             elif line.startswith("DL "):
@@ -429,7 +446,9 @@ def download(link, tmp, send):
         s.trust_env = False
         s.headers.update({"Accept-Language": "zh-CN,zh;q=0.9", "User-Agent": WEB})
         try:
-            info = douyin(s, link) if is_dy else xiaohongshu(s, link)
+            info = douyin(s, link) if is_dy else xiaohongshu(s, link, send)
+            if is_dy:
+                send(caption=str(info[0])[:6000])
             return stream_video(
                 s, tmp / "source.mp4", DY_MEDIA if is_dy else XHS_MEDIA, *info, send
             )
@@ -447,6 +466,7 @@ URL_PATTERN = re.compile(
 
 def extract(text):
     seen = set()
+    text = text.replace(r"https\://", "https://").replace(r"http\://", "http://")
     for raw in URL_PATTERN.findall(text):
         if len(raw) > 5000:
             continue

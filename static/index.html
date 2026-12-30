@@ -9,14 +9,16 @@
     <link rel="icon" href="/static/mark.svg" />
     <link rel="stylesheet" href="/static/style.css" />
     <script defer src="/static/app.js"></script>
+    <link rel="stylesheet" href="/static/lab.css" />
+    <script defer src="/static/lab.js"></script>
   </head>
   <body>
     <main id="gate" hidden>
       <section class="login">
         <div class="poster">
           <div class="brand"><img src="/static/mark.svg" alt="" />听写台</div>
-          <h1>从声音到文字</h1>
-          <p>链接和文件转写 · 时间码回听 · 字幕导出</p>
+          <h1>逐帧读懂视频</h1>
+          <p>口播转写 · 逐帧批注 · 内容拆解</p>
           <svg id="art" viewBox="0 0 540 256" preserveAspectRatio="none" aria-hidden="true"></svg>
           <div class="scale" aria-hidden="true">
             <span>00:00</span><i></i><span>00:30</span><i></i><span>01:00</span>
@@ -61,10 +63,11 @@
             data-icon="close"
           ></button>
         </div>
-        <button id="new" class="primary"><i data-icon="plus"></i>新建转写</button>
+        <button id="new" class="primary"><i data-icon="plus"></i>新建拆解</button>
         <div class="history"><span>我的任务</span><span id="total"></span></div>
         <nav id="tasks"></nav>
         <div class="foot">
+          <button id="keySide"><i data-icon="lock"></i>分析 API 设置</button>
           <div><i data-icon="clock"></i>任务最多保留 12 小时</div>
           <button id="exit"><i data-icon="exit"></i>退出并清空任务</button>
         </div>
@@ -73,12 +76,12 @@
         <div class="mobile navhead">
           <button id="menu" class="icon" data-icon="menu" aria-label="任务列表"></button
           ><b>听写台</b
-          ><button id="plus" class="icon" data-icon="plus" aria-label="新建转写"></button>
+          ><button id="plus" class="icon" data-icon="plus" aria-label="新建拆解"></button>
         </div>
         <section id="compose" class="compose">
           <div class="logo-wave" aria-hidden="true"></div>
-          <h1>新建转写</h1>
-          <p class="muted">粘贴视频链接或上传音视频，生成带时间码的逐字稿。</p>
+          <h1>新建拆解</h1>
+          <p class="muted">粘贴链接或上传视频，查看口播原文、镜头变化和声音节奏。</p>
           <form id="submit">
             <div class="tabs">
               <button type="button" id="linktab" class="chosen">
@@ -107,6 +110,11 @@
               /><i data-icon="upload"></i><b id="filename">点此选择，或拖入音视频文件</b
               ><span>支持 MP4、MOV、M4A、MP3、WAV 等格式</span></label
             >
+            <div id="apiRow">
+              <label><input type="checkbox" id="autoAnalyze" />自动生成深度报告</label
+              ><button type="button" id="bindApi">连接 API</button>
+            </div>
+            <p id="disclose">无需密钥即可转写、逐帧查看、批注和导出基础报告。</p>
             <div class="controls">
               <label
                 >识别语言
@@ -159,20 +167,130 @@
               <button id="retry" hidden>重试原链接</button> <button id="another">重新添加</button>
             </div>
           </div>
-          <div id="player" hidden><audio controls preload="metadata" id="audio"></audio></div>
-          <div class="outputs">
-            <button id="copy"><i data-icon="copy"></i>复制全文</button
-            ><a id="txt" download>逐字稿 TXT</a><a id="srt" download>字幕 SRT</a
-            ><a id="m4a" download>音频 M4A</a><a id="video" download>原视频</a>
+          <div id="lab" hidden>
+            <nav class="lens" aria-label="视频工作区">
+              <button id="toFilm">逐帧拆解</button><button id="toReport">分析报告</button>
+              <button id="toText">口播原文</button>
+            </nav>
+            <p id="noticeLab" class="brief" hidden></p>
+            <section id="review" hidden>
+              <div class="theater">
+                <div>
+                  <div id="screen">
+                    <video playsinline id="film" preload="metadata" aria-label="原片预览"></video>
+                    <img id="freeze" alt="选中原帧" hidden />
+                    <span id="loadingFrame" hidden>读取原帧…</span><span id="screenTime"></span>
+                  </div>
+                  <div class="transport">
+                    <button id="playFilm" title="播放或暂停，空格键">播放</button>
+                    <button id="before" aria-label="上一帧" title="上一帧，左方向键">◀︎</button>
+                    <label
+                      ><input
+                        id="frameNum"
+                        aria-label="跳到第几帧"
+                        type="number"
+                        min="1"
+                        step="1" /><span id="totalFrames"></span
+                    ></label>
+                    <button id="after" aria-label="下一帧" title="下一帧，右方向键">▶︎</button>
+                    <a id="saveStill" download>存图</a>
+                  </div>
+                  <div class="strip">
+                    <canvas id="wave" height="94" aria-label="电平波形与切镜候选"></canvas>
+                    <input
+                      id="scrub"
+                      type="range"
+                      min="0"
+                      max="1"
+                      step="1"
+                      value="0"
+                      aria-label="逐帧时间轴"
+                    />
+                  </div>
+                  <div class="legend">
+                    <span>声音电平</span><span>转场候选</span><time id="durationFilm"></time>
+                  </div>
+                  <div id="currentLine"></div>
+                </div>
+                <div class="inspector">
+                  <div class="eyebrow">
+                    <b id="frameLabel">当前帧</b><span id="frameRate"></span>
+                  </div>
+                  <div id="signal"></div>
+                  <div id="compare">
+                    <figure>
+                      <img id="prevStill" alt="前一帧" />
+                      <figcaption>前一帧</figcaption>
+                    </figure>
+                    <figure>
+                      <img id="nextStill" alt="后一帧" />
+                      <figcaption>后一帧</figcaption>
+                    </figure>
+                  </div>
+                  <div class="pair">
+                    <select id="category" aria-label="批注类别">
+                      <option>画面</option>
+                      <option>镜头</option>
+                      <option>转场</option>
+                      <option>声音</option>
+                      <option>文案</option>
+                      <option>AI 观察</option>
+                    </select>
+                    <button id="study">AI 分析此帧</button>
+                  </div>
+                  <textarea
+                    id="memo"
+                    maxlength="3200"
+                    rows="4"
+                    placeholder="标记构图、转场、声音或文案…"
+                    aria-label="批注内容"
+                  ></textarea>
+                  <div class="pair">
+                    <button id="resetMemo">清空</button
+                    ><button id="addMemo" class="primary">保存批注</button>
+                  </div>
+                </div>
+              </div>
+              <div class="subtabs">
+                <button id="cutsTab">转场</button><button id="soundTab">声音</button
+                ><button id="notesTab">批注</button>
+              </div>
+              <div id="observations"></div>
+            </section>
+            <section id="summaryLab" hidden>
+              <div class="cover">
+                <small id="reportMark"></small>
+                <h3 id="thesis"></h3>
+                <p id="sourceLab"></p>
+              </div>
+              <div class="runline">
+                <span id="reportState"></span><button id="generate">生成深度报告</button>
+              </div>
+              <div id="insights"></div>
+            </section>
+            <div class="downloadsLab">
+              <a id="downloadHTML" download>网页报告 HTML</a
+              ><a id="downloadMD" download>拆解稿 MD</a
+              ><a id="downloadJSON" download>时间轴与批注 JSON</a>
+              <button id="configLab">API 设置</button>
+            </div>
           </div>
-          <div class="search">
-            <h3>逐字稿 <span id="count"></span></h3>
-            <label
-              ><i data-icon="search"></i
-              ><input type="search" id="query" placeholder="搜索原文" aria-label="搜索原文"
-            /></label>
+          <div id="transcriptLab">
+            <div id="player" hidden><audio controls preload="metadata" id="audio"></audio></div>
+            <div class="outputs">
+              <button id="copy"><i data-icon="copy"></i>复制全文</button
+              ><a id="txt" download>逐字稿 TXT</a><a id="srt" download>字幕 SRT</a
+              ><a id="m4a" download>音频 M4A</a><a id="video" download>原视频</a>
+            </div>
+            <div class="search">
+              <h3>逐字稿 <span id="count"></span></h3>
+              <label
+                ><i data-icon="search"></i
+                ><input type="search" id="query" placeholder="搜索原文" aria-label="搜索原文"
+              /></label>
+            </div>
+            <div id="rows"></div>
           </div>
-          <div id="rows"></div>
         </section>
       </main>
     </div>
@@ -183,6 +301,38 @@
         <p id="consequence"></p>
         <div>
           <button value="cancel">取消</button><button class="primary" value="yes">确认</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="keyPanel">
+      <form id="keyForm">
+        <h2>连接分析 API</h2>
+        <p id="keyState"></p>
+        <label
+          >个人 Gemini API 密钥<input
+            id="personalKey"
+            type="password"
+            autocomplete="off"
+            spellcheck="false"
+            minlength="16"
+            maxlength="256"
+            required
+            placeholder="仅在当前登录会话使用"
+        /></label>
+        <label
+          >模型名称<input id="personalModel" value="gemini-4-carbon" required maxlength="80"
+        /></label>
+        <p>
+          个人密钥仅在本次会话的服务器内存中使用，只发往
+          Google。退出、登录过期或服务重启后清除。保存后首次生成时验证，调用按你的账号计费。
+        </p>
+        <p>
+          深度报告会发送发布文案、逐字稿、声音指标和所选音画样本。关闭自动分析可只在听写台服务器测量。团队共用密钥和自建兼容接口由管理员在服务器环境变量中设置。
+        </p>
+        <span id="keyError" role="alert"></span>
+        <div>
+          <button id="forget" type="button">移除密钥</button
+          ><button id="dismissKey" type="button">取消</button><button class="primary">保存</button>
         </div>
       </form>
     </dialog>

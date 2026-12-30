@@ -130,12 +130,58 @@ def main(job):
     if src.stat().st_size > MAX_BYTES:
         raise ValueError("文件超过大小限制。")
     emit(status="提取音频", progress=0.21)
-    duration = convert(src)
-    if src.name == "input":
+    import scope
+
+    with scope.opened(src) as c:
+        has_audio = bool(c.streams.audio)
+        has_video = scope.track(c) is not None
+        raw_duration = (c.duration or 0) / 1000000
+        video_seconds = next(
+            (float(v.duration * v.time_base) for v in c.streams.video if v.duration), 0
+        )
+    if raw_duration > MAX_SEC + 1 or video_seconds > MAX_SEC + 1:
+        raise ValueError(f"单条时长不能超过 {MAX_SEC // 60} 分钟。")
+    if not has_audio and not has_video:
+        raise ValueError("没有可用的声音或视频轨。")
+    duration = convert(src) if has_audio else raw_duration
+    if has_video and src.name == "input":
+        ext = job.get("extension", "")
+        if ext not in (".mp4", ".webm", ".mkv", ".mov"):
+            ext = ".mp4"
+        src = src.rename(ROOT / ("source" + ext))
+        emit(media=src.name)
+    if not has_video and src.name == "input":
         src.unlink(missing_ok=True)
-    emit(duration=duration, status="准备识别", progress=0.29, playable=True)
-    recognize(duration, job["lang"])
-    Path("audio.wav").unlink(missing_ok=True)
+    emit(
+        duration=max(duration, video_seconds), playable=has_audio, status="分析音画", progress=0.22
+    )
+    if has_video:
+        metrics = scope.inspect(src, max(duration, video_seconds), emit, MAX_SEC)
+    else:
+        sound = scope.sound("audio.wav")
+        Path("levels.json").write_text(json.dumps(sound.pop("levels")))
+        metrics = dict(sound=sound, picture=None, issue="")
+        Path("metrics.json").write_text(json.dumps(metrics))
+    picture = metrics["picture"]
+    if not has_audio and not picture:
+        raise ValueError("未发现可解码的画面或音频。")
+    emit(
+        indexed=True,
+        frames=picture["frames"] if picture else 0,
+        duration=max(duration, video_seconds, picture["last"] if picture else 0),
+        status="准备识别",
+        progress=0.29,
+    )
+    if has_audio:
+        try:
+            recognize(duration, job["lang"])
+        except ValueError as exc:
+            if not picture or "未识别出清晰人声" not in str(exc):
+                raise
+            emit(message="没有识别出清晰人声，可继续逐帧查看与批注。")
+        Path("audio.wav").unlink(missing_ok=True)
+    else:
+        emit(message="原片无音轨，可逐帧查看与批注。")
     emit(complete=True, status="已完成", progress=1)
 
 

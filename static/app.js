@@ -86,6 +86,7 @@ function format(x) {
   );
 }
 function lock() {
+  window.reviewDesk?.reset(true);
   active = false;
   current = null;
   job = null;
@@ -221,7 +222,15 @@ $("submit").onsubmit = async (e) => {
   try {
     if (mode === "link") {
       if (!$("links").value.trim()) throw Error("请先粘贴一条视频链接。");
-      ids.push(...(await api("links", "POST", { text: $("links").value, lang })).ids);
+      ids.push(
+        ...(
+          await api("links", "POST", {
+            text: $("links").value,
+            lang,
+            analyze: $("autoAnalyze").checked,
+          })
+        ).ids,
+      );
     } else {
       if (!files.length || files.length > 6) throw Error("每次请选择 1 至 6 份音视频文件。");
       if (files.some((f) => f.size > limit * 1048576))
@@ -232,7 +241,12 @@ $("submit").onsubmit = async (e) => {
         ids.push(
           ...(
             await api(
-              "upload?name=" + encodeURIComponent(f.name) + "&lang=" + lang,
+              "upload?name=" +
+                encodeURIComponent(f.name) +
+                "&lang=" +
+                lang +
+                "&analyze=" +
+                $("autoAnalyze").checked,
               "POST",
               f,
               true,
@@ -268,7 +282,12 @@ function list() {
     b.onclick = () => choose(j.id);
     b.title = j.title;
     const info = node("small", ""),
-      st = j.state === "running" ? Math.floor(j.progress * 100) + "%" : j.status;
+      st =
+        j.analysis === "running"
+          ? "分析中"
+          : j.state === "running"
+            ? Math.floor(j.progress * 100) + "%"
+            : j.status;
     info.append(
       node("span", j.site + (j.duration ? " · " + format(j.duration) : "")),
       node("em", st),
@@ -278,6 +297,7 @@ function list() {
   }
 }
 function choose(id) {
+  window.reviewDesk?.reset(false);
   $("shade").click();
   current = id;
   job = null;
@@ -308,11 +328,17 @@ function paint() {
       b = node("button", format(row.start));
     line.dataset.start = row.start;
     line.dataset.end = row.end;
+    if (job.frames) {
+      const view = node("button", "查帧", "checkFrame");
+      view.onclick = () => window.reviewDesk.seek(row.start);
+      b.append(document.createElement("br"));
+      line.append(b, node("span", row.text), view);
+    }
     b.onclick = () => {
       audio.currentTime = row.start;
       audio.play().catch(() => toast("音频暂不可用。"));
     };
-    line.append(b, node("span", row.text));
+    if (!job.frames) line.append(b, node("span", row.text));
     $("rows").append(line);
   }
   $("count").textContent = count + " 段";
@@ -340,6 +366,7 @@ async function load(id) {
     const j = await api("jobs/" + id);
     if (current !== id || !active) return;
     job = j;
+    window.reviewDesk?.update(j);
     show("detail", true);
     $("title").textContent = j.title;
     $("meta").textContent = [
@@ -365,8 +392,8 @@ async function load(id) {
     show("player", j.playable);
     if (j.playable && audio.getAttribute("src") !== base + "audio") audio.src = base + "audio";
     for (const [el, path, yes] of [
-      ["txt", "txt", done],
-      ["srt", "srt", done],
+      ["txt", "txt", done && j.rows.length],
+      ["srt", "srt", done && j.rows.length],
       ["m4a", "audio", j.playable],
       ["video", "video", j.media],
     ]) {
@@ -427,13 +454,15 @@ async function refresh() {
       show("compose", true);
       show("detail", false);
     }
+    window.reviewDesk?.configure(data.provider);
     items = data.jobs;
     limit = data.maxMB;
     $("limit").textContent =
       "每次最多 15 条链接或 6 个文件，单条不超过 " + limit + " MB、" + data.minutes + " 分钟。";
     list();
     if (current && !items.some((i) => i.id === current)) choose(null);
-    if (current && (!job || !["done", "failed"].includes(job.state))) await load(current);
+    if (current && (!job || job.analysis === "running" || !["done", "failed"].includes(job.state)))
+      await load(current);
   } catch (e) {
     if (active) toast("连接中断，正在重连。");
     else {
@@ -443,8 +472,10 @@ async function refresh() {
     if (active && stamp === round)
       timer = setTimeout(
         refresh,
-        items.some((i) => !["done", "failed"].includes(i.state)) ? 1800 : 15000,
+        items.some((i) => i.analysis === "running" || !["done", "failed"].includes(i.state))
+          ? 1800
+          : 15000,
       );
   }
 }
-refresh();
+window.addEventListener("DOMContentLoaded", refresh);

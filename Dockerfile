@@ -10,7 +10,7 @@ USER team
 ARG ASR_MODEL=base
 RUN python -c "from huggingface_hub import snapshot_download; snapshot_download('Systran/faster-whisper-$ASR_MODEL',local_dir='models',allow_patterns=['config.json','model.bin','tokenizer.json','vocabulary.*','README.md'])" && python -c "from faster_whisper import WhisperModel; WhisperModel('models', device='cpu', compute_type='int8')"
 ENV ASR_DIR=/srv/desk/models HF_HUB_OFFLINE=1
-COPY app.py fetch.py worker.py ./
+COPY app.py fetch.py worker.py scope.py studio.py report.py analysis_api.py ./
 COPY static/ static/
 EXPOSE 8080
 ENTRYPOINT ["/usr/bin/tini","-g","--"]

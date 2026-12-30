@@ -19,6 +19,8 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+import analysis_api as ai
+import studio
 from fetch import MAX_BYTES, MAX_SEC, clean, extract
 
 HERE = Path(__file__).resolve().parent
@@ -118,7 +120,18 @@ def view(j, detail=False):
     d["count"] = len(j["rows"])
     d["retryable"] = j["state"] == "failed" and bool(j.get("url"))
     d["media"] = bool(j.get("media"))
+    d.update(
+        indexed=j.get("indexed", False),
+        frames=j.get("frames", 0),
+        analysis=j.get("analysis", "off"),
+    )
     if detail:
+        d.update(
+            caption=j.get("caption", ""),
+            report=j.get("report"),
+            ai_error=j.get("ai_error", ""),
+            message=j.get("message", ""),
+        )
         d["rows"] = j["rows"]
     return d
 
@@ -134,6 +147,7 @@ def delete(uid):
     j = JOBS.pop(uid, None)
     if not j:
         return
+    studio.discard(uid)
     release(uid)
     if uid not in RUNNING:
         shutil.rmtree(ROOT / uid, ignore_errors=True)
@@ -148,6 +162,7 @@ async def cleanup():
         for sid, until in list(SESSIONS.items()):
             if until <= now:
                 SESSIONS.pop(sid, None)
+                studio.goodbye(sid)
         for addr, attempt in list(ATTEMPTS.items()):
             if not attempt or attempt[-1] < now - 300:
                 ATTEMPTS.pop(addr, None)
@@ -173,7 +188,14 @@ async def run_job(j):
     if uid not in JOBS:
         release(uid)
         return
-    proc.stdin.write((json.dumps({"url": j.get("url"), "lang": j["preferred"]}) + "\n").encode())
+    proc.stdin.write(
+        (
+            json.dumps(
+                {"url": j.get("url"), "lang": j["preferred"], "extension": j.get("extension", "")}
+            )
+            + "\n"
+        ).encode()
+    )
     await proc.stdin.drain()
     proc.stdin.close()
     complete = False
@@ -182,7 +204,19 @@ async def run_job(j):
             payload = json.loads(line)
         except ValueError:
             continue
-        for k in ["status", "progress", "title", "duration", "playable", "lang", "error"]:
+        for k in [
+            "status",
+            "progress",
+            "title",
+            "duration",
+            "playable",
+            "lang",
+            "error",
+            "caption",
+            "indexed",
+            "frames",
+            "message",
+        ]:
             if k in payload:
                 j[k] = payload[k]
         if payload.get("media") in ("source.mp4", "source.webm", "source.mkv", "source.mov"):
@@ -191,8 +225,13 @@ async def run_job(j):
             j["rows"].append(payload["row"])
         if payload.get("complete"):
             complete = True
-    if await proc.wait() == 0 and complete and j["rows"]:
+    if await proc.wait() == 0 and complete and (j["rows"] or j.get("frames")):
         j.update(state="done", progress=1, status="已完成")
+        if j.get("auto") and uid in JOBS:
+            if j.get("destination") == ai.public(j["owner"]):
+                studio.launch(folder, WORKER_ENV, j)
+            else:
+                j.update(analysis="failed", ai_error="排队期间分析配置已变更，请手动生成报告。")
 
 
 async def process():
@@ -224,6 +263,8 @@ async def process():
                     error=j["error"] or "处理意外中断，请稍后重试。",
                     media="",
                     playable=False,
+                    indexed=False,
+                    frames=0,
                 )
             if not j or uid not in JOBS or j["state"] == "failed":
                 shutil.rmtree(ROOT / uid, ignore_errors=True)
@@ -237,6 +278,9 @@ async def lifespan(app):
     for t in tasks:
         t.cancel()
     await asyncio.gather(*tasks, return_exceptions=True)
+    for uid in list(studio.ACTIVE):
+        studio.discard(uid)
+    ai.TEMP.clear()
     shutil.rmtree(ROOT, ignore_errors=True)
 
 
@@ -265,7 +309,7 @@ async def protection(req, handler):
             "Referrer-Policy": "no-referrer",
             "X-Robots-Tag": "noindex, nofollow",
             "X-Frame-Options": "DENY",
-            "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+            "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
         }
     )
     return resp
@@ -314,6 +358,7 @@ async def login(req: Request):
 async def logout(req: Request):
     sid = session(req)
     SESSIONS.pop(sid, None)
+    studio.goodbye(sid)
     for uid in list(JOBS):
         if JOBS[uid]["owner"] == sid:
             delete(uid)
@@ -330,6 +375,7 @@ async def listing(req: Request):
         "maxMB": MAX_BYTES // 1048576,
         "minutes": MAX_SEC // 60,
         "expires": EXPIRE // 3600,
+        "provider": ai.public(sid),
     }
 
 
@@ -382,17 +428,25 @@ async def submit(req: Request):
     existing = {j["url"]: j for j in JOBS.values() if j["owner"] == sid and j["state"] != "failed"}
     capacity(sum(1 for v in links if v["url"] not in existing))
     ids = []
+    auto = data.get("analyze") is True and bool(ai.provider(sid)[1])
     for link in links:
         j = existing.get(link["url"])
         if not j:
             j = create(sid, link["title"], link["site"], data.get("lang", "auto"), link["url"])
+            j["destination"] = ai.public(sid)
+            j["auto"] = auto
             WORK.put_nowait(j["id"])
+        elif auto and not j.get("report"):
+            j["destination"] = ai.public(sid)
+            j["auto"] = True
+            if j["state"] == "done":
+                studio.launch(ROOT / j["id"], WORKER_ENV, j)
         ids.append(j["id"])
     return {"ids": ids}
 
 
 @app.post("/api/upload")
-async def upload(req: Request, name: str = "录音", lang: str = "auto"):
+async def upload(req: Request, name: str = "录音", lang: str = "auto", analyze: bool = False):
     sid = session(req)
     async with UPLOAD_LOCK:
         capacity(1)
@@ -402,7 +456,13 @@ async def upload(req: Request, name: str = "录音", lang: str = "auto"):
         ):
             reject(413, "文件超过上传上限。")
         j = create(sid, Path(name[:250]).stem, "本地文件", lang)
-        j.update(state="uploading", status="上传中")
+        j.update(
+            state="uploading",
+            status="上传中",
+            extension=Path(name).suffix.lower(),
+            destination=ai.public(sid),
+            auto=analyze and bool(ai.provider(sid)[1]),
+        )
         uid = j["id"]
         try:
             with (ROOT / uid / "input").open("wb") as f:
@@ -440,6 +500,8 @@ async def retry(req: Request, uid: str):
             return {"ids": [other["id"]]}
     capacity(1)
     new_job = create(job["owner"], job["title"], job["site"], job["preferred"], job["url"])
+    new_job["destination"] = job.get("destination")
+    new_job["auto"] = job.get("auto", False)
     WORK.put_nowait(new_job["id"])
     delete(uid)
     return {"ids": [new_job["id"]]}
@@ -488,3 +550,6 @@ async def export(req: Request, uid: str, kind: str):
         media_type="text/plain",
         headers={"Content-Disposition": "attachment; filename*=UTF-8''" + quote(name + "." + kind)},
     )
+
+
+studio.install(app, ROOT, WORKER_ENV, session, own, body, reject)

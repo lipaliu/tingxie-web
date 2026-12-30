@@ -7,3 +7,5 @@ ctranslate2>=4.6,<5
 opencc-python-reimplemented==0.1.7
 huggingface-hub>=0.27,<3
 numpy>=1.26,<3
+av>=16,<21
+Pillow>=11,<14
