@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="robots" content="noindex,nofollow" />
+    <meta name="theme-color" content="#f9f8f6" />
+    <title>听写台 · 团队工作区</title>
+    <link rel="icon" href="/static/mark.svg" />
+    <link rel="stylesheet" href="/static/style.css" />
+    <script defer src="/static/app.js"></script>
+  </head>
+  <body>
+    <main id="gate" hidden>
+      <section class="login">
+        <div class="poster">
+          <div class="brand"><img src="/static/mark.svg" alt="" />听写台</div>
+          <h1>从声音到文字</h1>
+          <p>链接和文件转写 · 时间码回听 · 字幕导出</p>
+          <svg id="art" viewBox="0 0 540 256" preserveAspectRatio="none" aria-hidden="true"></svg>
+          <div class="scale" aria-hidden="true">
+            <span>00:00</span><i></i><span>00:30</span><i></i><span>01:00</span>
+          </div>
+        </div>
+        <form id="auth">
+          <h2>进入听写台</h2>
+          <p class="muted">请使用团队提供的访问码登录。</p>
+          <label for="code">团队访问码</label>
+          <div class="field">
+            <input
+              id="code"
+              required
+              autocomplete="current-password"
+              type="password"
+              placeholder="输入访问码"
+              maxlength="128"
+              spellcheck="false"
+            /><button
+              type="button"
+              class="icon"
+              id="show"
+              aria-label="显示访问码"
+              data-icon="eye"
+            ></button>
+          </div>
+          <span id="error" role="alert"></span>
+          <button class="primary" id="enter">登录</button>
+          <small><i data-icon="lock"></i>每个浏览器的任务单独保存</small>
+        </form>
+      </section>
+    </main>
+    <div id="workspace" hidden>
+      <div id="shade"></div>
+      <aside>
+        <div class="brand">
+          <img src="/static/mark.svg" alt="" />听写台<span>团队版</span
+          ><button
+            id="closemenu"
+            class="icon mobile"
+            aria-label="关闭列表"
+            data-icon="close"
+          ></button>
+        </div>
+        <button id="new" class="primary"><i data-icon="plus"></i>新建转写</button>
+        <div class="history"><span>我的任务</span><span id="total"></span></div>
+        <nav id="tasks"></nav>
+        <div class="foot">
+          <div><i data-icon="clock"></i>任务最多保留 12 小时</div>
+          <button id="exit"><i data-icon="exit"></i>退出并清空任务</button>
+        </div>
+      </aside>
+      <main class="page">
+        <div class="mobile navhead">
+          <button id="menu" class="icon" data-icon="menu" aria-label="任务列表"></button
+          ><b>听写台</b
+          ><button id="plus" class="icon" data-icon="plus" aria-label="新建转写"></button>
+        </div>
+        <section id="compose" class="compose">
+          <div class="logo-wave" aria-hidden="true"></div>
+          <h1>新建转写</h1>
+          <p class="muted">粘贴视频链接或上传音视频，生成带时间码的逐字稿。</p>
+          <form id="submit">
+            <div class="tabs">
+              <button type="button" id="linktab" class="chosen">
+                <i data-icon="link"></i>链接转写</button
+              ><button type="button" id="filetab"><i data-icon="upload"></i>上传文件</button>
+            </div>
+            <div class="entry" id="linkpane">
+              <textarea
+                id="links"
+                maxlength="16000"
+                placeholder="在这里粘贴视频链接或整段分享文案&#10;支持多条链接，每行一条"
+                aria-label="视频链接或分享文案"
+              ></textarea>
+              <div class="hints">
+                <span>抖音 · 小红书 · YouTube</span
+                ><button type="button" id="paste"><i data-icon="paste"></i>粘贴</button>
+              </div>
+            </div>
+            <label id="filepane" class="entry" hidden
+              ><input
+                type="file"
+                id="file"
+                accept="audio/*,video/*,.webm,.mkv,.m4a,.mp3,.wav,.flac,.mp4,.mov,.amr"
+                multiple
+                hidden
+              /><i data-icon="upload"></i><b id="filename">点此选择，或拖入音视频文件</b
+              ><span>支持 MP4、MOV、M4A、MP3、WAV 等格式</span></label
+            >
+            <div class="controls">
+              <label
+                >识别语言
+                <span class="select"
+                  ><select id="lang">
+                    <option value="auto">自动识别</option>
+                    <option value="zh">中文</option>
+                    <option value="en">英语</option>
+                    <option value="ja">日语</option>
+                    <option value="ko">韩语</option>
+                    <option value="fr">法语</option>
+                    <option value="es">西班牙语</option></select
+                  ><i data-icon="down"></i></span
+              ></label>
+              <button class="primary" id="start">
+                <i data-icon="wave"></i><span>开始转写</span>
+              </button>
+            </div>
+            <div id="inputerr" role="alert"></div>
+          </form>
+          <div class="tips">
+            <i data-icon="info"></i>
+            <div>
+              <span id="limit"></span
+              ><br />仅处理有权使用的内容。媒体会传至云服务器，请及时下载结果。
+            </div>
+          </div>
+        </section>
+        <section id="detail" hidden>
+          <div class="top">
+            <div>
+              <h2 id="title"></h2>
+              <p id="meta" class="muted"></p>
+            </div>
+            <button
+              id="remove"
+              class="icon"
+              data-icon="trash"
+              aria-label="删除任务"
+              title="删除任务"
+            ></button>
+          </div>
+          <div id="progress">
+            <div class="proglabel"><b id="stage"></b><span id="percent"></span></div>
+            <progress max="1" value="0"></progress>
+          </div>
+          <div id="problem" hidden>
+            <p id="explain"></p>
+            <div>
+              <button id="retry" hidden>重试原链接</button> <button id="another">重新添加</button>
+            </div>
+          </div>
+          <div id="player" hidden><audio controls preload="metadata" id="audio"></audio></div>
+          <div class="outputs">
+            <button id="copy"><i data-icon="copy"></i>复制全文</button
+            ><a id="txt" download>逐字稿 TXT</a><a id="srt" download>字幕 SRT</a
+            ><a id="m4a" download>音频 M4A</a><a id="video" download>原视频</a>
+          </div>
+          <div class="search">
+            <h3>逐字稿 <span id="count"></span></h3>
+            <label
+              ><i data-icon="search"></i
+              ><input type="search" id="query" placeholder="搜索原文" aria-label="搜索原文"
+            /></label>
+          </div>
+          <div id="rows"></div>
+        </section>
+      </main>
+    </div>
+    <div id="toast" role="status" hidden></div>
+    <dialog id="dialog">
+      <form method="dialog">
+        <h3 id="question"></h3>
+        <p id="consequence"></p>
+        <div>
+          <button value="cancel">取消</button><button class="primary" value="yes">确认</button>
+        </div>
+      </form>
+    </dialog>
+  </body>
+</html>

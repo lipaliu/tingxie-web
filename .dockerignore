@@ -1,0 +1,7 @@
+*
+!requirements.txt
+!app.py
+!fetch.py
+!worker.py
+!static
+!static/**

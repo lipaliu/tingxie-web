@@ -1,0 +1,10 @@
+.git
+*.log
+.env*
+.venv
+tests/
+__pycache__/
+README.md
+models
+
+.ruff_cache

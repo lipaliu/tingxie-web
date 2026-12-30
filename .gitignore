@@ -1,0 +1,11 @@
+.DS_Store
+.env*
+.venv/
+__pycache__/
+*.log
+*.pyc
+models/
+runtime/
+.railway/
+
+.ruff_cache/
