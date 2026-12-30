@@ -332,7 +332,10 @@ def install(app, root, env, session, own, body, reject):
         folder = root / uid
         meta = metrics(folder)
         frames = {}
-        if fmt == "html" and meta["picture"]:
+        ts = None
+        if fmt in {"html", "json"} and meta["picture"]:
+            ts = await asyncio.to_thread(times, folder)
+        if fmt == "html" and ts:
             indices = sorted(
                 set(
                     ai.frame_choices(meta["picture"])[:12]
@@ -340,12 +343,11 @@ def install(app, root, env, session, own, body, reject):
                 )
             )
             try:
-                ts = await asyncio.to_thread(times, folder)
                 shots = await images(folder, env, j, indices, 432)
                 frames = {n: (ts[n], data) for n, data in zip(indices, shots)}
             except (ai.Issue, OSError, asyncio.TimeoutError):
                 pass
-        data = await asyncio.to_thread(report.render, j, meta, frames, fmt)
+        data = await asyncio.to_thread(report.render, j, meta, frames, fmt, ts)
         return Response(
             data,
             media_type={"html": "text/html", "md": "text/markdown", "json": "application/json"}[

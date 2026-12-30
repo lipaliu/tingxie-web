@@ -75,6 +75,32 @@ class StudioTests(unittest.TestCase):
         self.assertIn("&lt;script&gt;", page)
         self.assertEqual(json.loads(report.render(job, {}, {}, "json"))["frameIndexBase"], 0)
 
+    def test_portable_report(self):
+        import base64
+        import hashlib
+        import re
+
+        job = dict(
+            title="</script><script>bad()</script>",
+            duration=0.4,
+            rows=[dict(start=0, end=0.2, text="带时间的原文")],
+            notes=[dict(frame=1, time=0.1, kind="画面", text="<b>未转义</b>")],
+        )
+        stamps = [0, 0.1, 0.18, 0.23]
+        page = report.render(job, {}, {}, "html", stamps).decode()
+        scripts = re.findall(r"<script>(.*?)</script>", page, re.S)
+        self.assertEqual(len(scripts), 1)
+        digest = base64.b64encode(hashlib.sha256(scripts[0].encode()).digest()).decode()
+        self.assertIn("'sha256-" + digest + "'", page)
+        self.assertNotIn("bad()", scripts[0])
+        self.assertIn('data-seek="0.1"', page)
+        self.assertIn("&lt;b&gt;未转义&lt;/b&gt;", page)
+        self.assertIn("media-src blob:", page)
+        self.assertNotIn("<script>", report.render(job, {}, {}, "html").decode())
+        self.assertEqual(
+            json.loads(report.render(job, {}, {}, "json", stamps))["frameTimesSeconds"], stamps
+        )
+
     def test_contract(self):
         key = "unit-test-value-only"
         cfg = ("https://example.invalid/v1", key, "demo", True, True)
