@@ -19,17 +19,8 @@ window.reviewDesk = (() => {
     loading = false,
     badVideo = false,
     selected = null,
-    working = false;
+    handPicked = false;
   let cache = new Map();
-  const names = {
-    points: "核心观点",
-    hooks: "开头钩子",
-    structure: "脚本结构",
-    patterns: "传播逻辑与复用",
-    visual: "画面与转场",
-    sound: "声音与节奏",
-    clips: "切片建议",
-  };
   const route = () => "lab/" + id + "/";
   const asset = () => "/api/" + route();
   const time = (t) => {
@@ -58,8 +49,8 @@ window.reviewDesk = (() => {
         (c.audio ? "、声音样本" : "") +
         "会发送至 " +
         c.host +
-        "，按账号额度计费。"
-      : "无需密钥即可转写、逐帧查看、批注和导出基础报告。";
+        "。每条视频调用一次分析，再分段校订口播，每段另计一次调用。"
+      : "无需密钥即可转写和逐帧批注。连接分析 API 后，可整理分角色口播和观点拆解。";
   }
   function setup() {
     $("personalKey").value = "";
@@ -113,7 +104,7 @@ window.reviewDesk = (() => {
     idx = meta = null;
     frame = 0;
     pane = tray = reportVersion = "";
-    working = badVideo = loading = false;
+    handPicked = badVideo = loading = false;
     selected = edit = null;
     memo.value = "";
     $("study").disabled = false;
@@ -170,7 +161,7 @@ window.reviewDesk = (() => {
         $(el).href = asset() + "export/" + ext;
         show(el, job.state === "done");
       }
-      open(idx ? "film" : "text");
+      open(job.state === "done" ? "report" : idx ? "film" : "text");
       report(job);
     } catch (e) {
       if (stamp === epoch) {
@@ -196,9 +187,18 @@ window.reviewDesk = (() => {
     show("summaryLab", p === "report");
     show("transcriptLab", p === "text");
   }
-  on("toFilm", () => open("film"));
-  on("toText", () => open("text"));
-  on("toReport", () => open("report"));
+  on("toFilm", () => {
+    handPicked = true;
+    open("film");
+  });
+  on("toText", () => {
+    handPicked = true;
+    open("text");
+  });
+  on("toReport", () => {
+    handPicked = true;
+    open("report");
+  });
   function nearest(t) {
     let a = idx.times,
       l = 0,
@@ -211,6 +211,7 @@ window.reviewDesk = (() => {
     return l;
   }
   function seek(t) {
+    handPicked = true;
     if (idx) {
       open("film");
       set(nearest(t), true);
@@ -250,6 +251,7 @@ window.reviewDesk = (() => {
         : "该帧没有对应口播。";
   }
   function set(n, pause) {
+    if (pause && n !== 0) handPicked = true;
     if (!idx) return;
     frame = Math.min(idx.times.length - 1, Math.max(0, Math.round(n) || 0));
     if (pause) {
@@ -347,6 +349,7 @@ window.reviewDesk = (() => {
   };
   scrub.oninput = () => set(+scrub.value, true);
   function play() {
+    handPicked = true;
     if (badVideo) {
       if (!job.playable) return toast("原片编码不支持连续播放，仍可单帧查看。");
       if (!audio.paused) return audio.pause();
@@ -424,6 +427,7 @@ window.reviewDesk = (() => {
   }
   on("resetMemo", clear);
   memo.oninput = () => {
+    handPicked = true;
     if (selected === null) selected = frame;
     $("addMemo").textContent = "保存第 " + (selected + 1) + " 帧";
   };
@@ -592,7 +596,15 @@ window.reviewDesk = (() => {
   }
   for (const k of ["cuts", "notes", "sound"]) on(k + "Tab", () => selectTray(k));
   function report(j) {
-    let v = [j.state, j.analysis, j.frames, config.ready, j.report?.thesis, j.ai_error].join("/");
+    let v = [
+      j.state,
+      j.analysis,
+      j.frames,
+      config.ready,
+      j.report?.thesis,
+      j.ai_error,
+      j.stage_note,
+    ].join("/");
     if (v === reportVersion) return;
     reportVersion = v;
     const r = j.report,
@@ -601,60 +613,84 @@ window.reviewDesk = (() => {
     for (const el of ["downloadHTML", "downloadMD", "downloadJSON"]) show(el, done);
     $("noticeLab").textContent = j.message || meta.issue || "";
     show("noticeLab", !!$("noticeLab").textContent);
-    $("toReport").textContent = busy ? "报告生成中" : r ? "深度报告" : "分析报告";
-    $("reportMark").textContent = (r ? r.model : "基础报告") + "　 /　" + format(j.duration);
-    $("thesis").textContent = r?.thesis || j.title;
-    $("sourceLab").textContent = [
-      j.rows.length + " 段口播",
-      meta.picture ? j.frames.toLocaleString() + " 帧" : "",
-      meta.picture ? meta.picture.changes.length + " 个转场候选" : "",
-      meta.sound ? "峰值 " + meta.sound.peak + " dBFS" : "",
-    ]
-      .filter(Boolean)
-      .join("　·　");
+    if (done && !handPicked && pane !== "report" && film.paused && audio.paused && !memo.value)
+      open("report");
+    const edition = r?.reading;
+    const url = asset() + "reading";
+    for (const k of ["openEdition", "readerActions", "downloadEdition"]) show(k, done);
+    $("openEdition").href = $("readHere").href = url;
+    $("readAnalysis").href = url + "#analysis";
+    $("downloadEdition").href = $("saveEdition").href = url + "?download=1";
+    show("readAnalysis", !!r);
+    $("toReport").textContent = busy ? "整理中" : "阅读版";
+    $("reportMark").textContent =
+      (edition?.byline || j.site) +
+      "　 /　" +
+      format(j.duration) +
+      (edition?.chapters?.length ? "　 ·　" + edition.chapters.length + " 个章节" : "");
+    $("thesis").textContent = edition?.headline || j.title;
+    $("sourceLab").textContent = r
+      ? r.thesis.replace(/\[\[([0-9.]+)\]\]/g, (_, n) => format(+n))
+      : busy
+        ? "正在整理原话、提问与回答。"
+        : "口播整理稿按时间顺序编排，可从章节目录定位原话。";
     $("reportState").textContent = busy
-      ? "已提交模型，请稍候。"
+      ? j.stage_note || "正在生成阅读版…"
       : j.ai_error ||
         (!done
-          ? "完成转写后可导出报告。"
+          ? "转写完成后即可阅读。"
           : r
-            ? "本次使用 " + r.samples + " 张选帧、" + r.audioClips + " 个声音样本。"
-            : "基础报告含口播和音画数据。深度报告补充观点、钩子、结构与切片建议。");
+            ? edition?.fallbacks
+              ? "有 " + edition.fallbacks + " 段保留自动转写，请回听核对。"
+              : "已完成。点击拆解中的时间码可返回相应口播段落。"
+            : "当前为基础阅读版，生成完整版可加入人物、章节与观点拆解。");
     $("generate").disabled = busy || !done;
     $("generate").textContent = !config.ready
       ? "连接分析 API"
       : busy
-        ? "正在分析"
+        ? "正在整理"
         : r
           ? "重新生成"
-          : "生成深度报告";
+          : "生成完整阅读版";
     const box = $("insights");
-    box.replaceChildren(node("h3", "发布文案"), node("p", j.caption || "来源未提供发布文案。"));
-    for (const [k, title] of Object.entries(names)) {
-      if (!r?.[k]?.length) continue;
-      box.append(node("h3", title));
-      for (const a of r[k]) {
-        const part = node("article", "");
-        part.append(
-          button(format(a.start) + " – " + format(a.end) + " ↗", () => seek(a.start)),
-          node("h4", a.title),
-          node("p", a.detail),
-        );
-        box.append(part);
+    box.replaceChildren();
+    if (edition?.chapters?.length) {
+      box.append(node("h3", "按章节阅读"));
+      for (let i = 0; i < edition.chapters.length; i++) {
+        const [start, , heading] = edition.chapters[i];
+        const a = node("a", format(start) + "　" + heading, "chapterLink");
+        a.target = "_blank";
+        a.rel = "noopener";
+        a.href = url + "#s" + i;
+        box.append(a);
       }
     }
   }
   on("generate", () => {
     if (!config.ready) return setup();
     const stamp = epoch;
+    let calls = 1,
+      size = 0,
+      count = 0;
+    for (const row of job.rows) {
+      if (!count || size + row.text.length > 3600 || count >= 240) {
+        calls++;
+        size = 0;
+        count = 0;
+      }
+      size += row.text.length;
+      count++;
+    }
     ask(
-      "生成深度报告？",
+      "生成完整阅读版？",
       "将文案、口播原文、测量数据" +
         (config.vision ? "、选帧" : "") +
         (config.audio ? "、声音样本" : "") +
         "发送至 " +
         config.host +
-        "，消耗一次模型调用。",
+        "。预计调用 " +
+        calls +
+        " 次，包含全片分析及分段口播校订。",
       async () => {
         if (stamp !== epoch) return;
         await api(route() + "generate", "POST", {});

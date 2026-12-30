@@ -143,6 +143,18 @@ def render(j, m, frames, fmt, timestamps=None):
             ensure_ascii=False,
             indent=2,
         ).encode()
+
+    # Convert the reading edition's inline references to simple time labels in the appendix.
+    def printable(value):
+        return re.sub(r"\[\[(\d{1,5}(?:\.\d{1,4})?)\]\]", lambda m: clock(float(m[1])), value)
+
+    if r:
+        r = {**r, "thesis": printable(r["thesis"])}
+        for key in SECTIONS:
+            r[key] = [
+                {**v, "title": printable(v["title"]), "detail": printable(v["detail"])}
+                for v in r.get(key, [])
+            ]
     desc = "分析 · " + str(r.get("model", "")) if r else "基础报告 · 未调用分析模型"
     provenance = (
         "模型结合逐字稿、声画测量、"

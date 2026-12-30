@@ -14,6 +14,7 @@ from fastapi import Request
 from fastapi.responses import FileResponse, Response
 
 import analysis_api as ai
+import reading
 from fetch import FFMPEG
 
 HERE = Path(__file__).resolve().parent
@@ -162,7 +163,12 @@ def launch(folder, env, j):
         j["analysis"] = "off"
         return
     cfg = ai.provider(sid)
-    j.update(analysis="running", ai_error="")
+    j.update(analysis="running", ai_error="", stage_note="通读全片，核对章节与观点")
+
+    def check():
+        if ai.provider(sid) != cfg:
+            raise ai.Issue("分析配置已经变更，请重新提交分析。")
+        ai.budget(sid)
 
     async def run():
         try:
@@ -172,6 +178,10 @@ def launch(folder, env, j):
                     raise ai.Issue("分析配置已经变更，请重新提交分析。")
                 ai.budget(sid)
                 report = await asyncio.to_thread(ai.generate, cfg, *inputs)
+                try:
+                    await reading.polish(j, report, cfg, check)
+                except ai.Issue as e:
+                    j["ai_error"] = "已保留核心分析和原文。口播校订中断，" + str(e)
                 report.update(model=cfg[2], samples=len(inputs[1]), audioClips=len(inputs[2]))
                 j.update(report=report, analysis="done")
         except ai.Issue as e:
@@ -179,6 +189,7 @@ def launch(folder, env, j):
         except Exception:
             j.update(analysis="failed", ai_error="分析中断，已保留逐字稿和画面，请稍后重试。")
         finally:
+            j["stage_note"] = ""
             ACTIVE.pop(j["id"], None)
 
     ACTIVE[j["id"]] = asyncio.create_task(run())
@@ -321,6 +332,20 @@ def install(app, root, env, session, own, body, reject):
             reject(422, "暂时无法分析该帧，请稍后重试。")
         finally:
             j["studying"] = False
+
+    @app.get("/api/lab/{uid}/reading")
+    async def read(req: Request, uid: str, download: bool = False):
+        j = checked(req, uid)
+        if j["state"] != "done":
+            reject(409, "请等待转写完成。")
+        body = await asyncio.to_thread(reading.render, j)
+        headers = {"Content-Security-Policy": reading.POLICY}
+        if download:
+            name = reading.title_for(j).translate(str.maketrans({"/": "／", "\\": "／", ":": "："}))
+            headers["Content-Disposition"] = "attachment; filename*=UTF-8''" + quote(
+                name + "-阅读版.html", safe=""
+            )
+        return Response(body, media_type="text/html", headers=headers)
 
     @app.get("/api/lab/{uid}/export/{fmt}")
     async def export(req: Request, uid: str, fmt: str):

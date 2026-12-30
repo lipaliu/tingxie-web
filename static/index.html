@@ -111,10 +111,12 @@
               ><span>支持 MP4、MOV、M4A、MP3、WAV 等格式</span></label
             >
             <div id="apiRow">
-              <label><input type="checkbox" id="autoAnalyze" />自动生成深度报告</label
+              <label><input type="checkbox" id="autoAnalyze" />自动生成完整阅读版</label
               ><button type="button" id="bindApi">连接 API</button>
             </div>
-            <p id="disclose">无需密钥即可转写、逐帧查看、批注和导出基础报告。</p>
+            <p id="disclose">
+              无需密钥即可转写和逐帧批注。连接分析 API 后，可整理分角色口播和观点拆解。
+            </p>
             <div class="controls">
               <label
                 >识别语言
@@ -169,8 +171,9 @@
           </div>
           <div id="lab" hidden>
             <nav class="lens" aria-label="视频工作区">
-              <button id="toFilm">逐帧拆解</button><button id="toReport">分析报告</button>
-              <button id="toText">口播原文</button>
+              <button id="toReport">阅读版</button><button id="toFilm">逐帧拆解</button>
+              <button id="toText">原始转写</button
+              ><a id="openEdition" target="_blank" rel="noopener" hidden>打开阅读版 ↗</a>
             </nav>
             <p id="noticeLab" class="brief" hidden></p>
             <section id="review" hidden>
@@ -262,14 +265,20 @@
                 <small id="reportMark"></small>
                 <h3 id="thesis"></h3>
                 <p id="sourceLab"></p>
+                <div id="readerActions" hidden>
+                  <a id="readHere" target="_blank" rel="noopener">阅读口播整理稿 ↗</a
+                  ><a id="readAnalysis" target="_blank" rel="noopener">核心观点与拆解 ↗</a
+                  ><a id="saveEdition" download>下载阅读版 HTML</a>
+                </div>
               </div>
               <div class="runline">
-                <span id="reportState"></span><button id="generate">生成深度报告</button>
+                <span id="reportState"></span><button id="generate">生成完整阅读版</button>
               </div>
               <div id="insights"></div>
             </section>
             <div class="downloadsLab">
-              <a id="downloadHTML" download>网页报告 HTML</a
+              <a id="downloadEdition" download>下载阅读版 HTML</a
+              ><a id="downloadHTML" download>剪辑附录 HTML</a
               ><a id="downloadMD" download>拆解稿 MD</a
               ><a id="downloadJSON" download>时间轴与批注 JSON</a>
               <button id="configLab">API 设置</button>
@@ -327,7 +336,7 @@
           Google。退出、登录过期或服务重启后清除。保存后首次生成时验证，调用按你的账号计费。
         </p>
         <p>
-          深度报告会发送发布文案、逐字稿、声音指标和所选音画样本。关闭自动分析可只在听写台服务器测量。团队共用密钥和自建兼容接口由管理员在服务器环境变量中设置。
+          完整阅读版会发送发布文案、逐字稿、声音指标和所选音画样本。每条素材先分析一次，再按转写长度分段校订，每段另计一次模型调用。团队共用密钥和自建兼容接口由管理员在服务器环境变量中设置。
         </p>
         <span id="keyError" role="alert"></span>
         <div>

@@ -129,6 +129,7 @@ def view(j, detail=False):
         d.update(
             caption=j.get("caption", ""),
             report=j.get("report"),
+            stage_note=j.get("stage_note", ""),
             ai_error=j.get("ai_error", ""),
             message=j.get("message", ""),
         )
@@ -213,6 +214,9 @@ async def run_job(j):
             "lang",
             "error",
             "caption",
+            "author",
+            "published",
+            "engagement",
             "indexed",
             "frames",
             "message",
@@ -302,6 +306,7 @@ async def protection(req, handler):
         ):
             return JSONResponse({"detail": "无效的请求来源。"}, status_code=403)
     resp = await handler(req)
+    page_policy = resp.headers.get("Content-Security-Policy")
     resp.headers.update(
         {
             "Cache-Control": "private, no-store",
@@ -312,6 +317,8 @@ async def protection(req, handler):
             "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
         }
     )
+    if page_policy:
+        resp.headers["Content-Security-Policy"] = page_policy
     return resp
 
 

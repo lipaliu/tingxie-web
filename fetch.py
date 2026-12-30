@@ -11,7 +11,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from urllib.parse import parse_qs, urljoin, urlsplit
+from urllib.parse import parse_qs, unquote, urljoin, urlsplit
 
 import requests
 
@@ -153,7 +153,62 @@ def dy_id(link):
     )
 
 
-def douyin(s, link):
+def engagement(send, stats):
+    import datetime
+
+    if not send or not isinstance(stats, dict):
+        return
+    values = {}
+    for field, tag in [
+        ("digg_count", "赞"),
+        ("collect_count", "收藏"),
+        ("share_count", "分享"),
+        ("comment_count", "评论"),
+        ("likedCount", "赞"),
+        ("collectedCount", "收藏"),
+        ("shareCount", "分享"),
+        ("commentCount", "评论"),
+    ]:
+        value = stats.get(field)
+        if type(value) in (str, int) and re.fullmatch("[0-9]{1,14}", str(value)):
+            values[tag] = int(value)
+    if not any(values.values()):
+        return
+    now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).strftime(
+        "%Y年%m月%d日"
+    )
+    msg = (
+        now
+        + "读取分享页，显示"
+        + "、".join(f"{x:,} 次{k}" if k != "赞" else f"{x:,} 个赞" for k, x in values.items())
+        + "。"
+    )
+    if values.get("赞") and "收藏" in values and "分享" in values:
+        msg += f"每 100 个赞对应约 {100 * values['收藏'] / values['赞']:.1f} 次收藏、{100 * values['分享'] / values['赞']:.1f} 次分享。"
+    send(engagement=msg + "这些互动数无法说明观众看到了哪一秒，也无法证明某种剪辑带来了多少播放。")
+
+
+def publish_meta(send, author, ts):
+    import datetime
+
+    if not send:
+        return
+    if isinstance(author, str) and author:
+        send(author=author[:80])
+    try:
+        stamp = int(ts)
+        if stamp > 100000000000:
+            stamp = stamp // 1000
+        if 1000000000 < stamp < 5000000000:
+            dt = datetime.datetime.fromtimestamp(
+                stamp, datetime.timezone(datetime.timedelta(hours=8))
+            )
+            send(published=dt.strftime("%Y-%m-%d"))
+    except (TypeError, ValueError, OverflowError):
+        pass
+
+
+def douyin(s, link, send=None):
     s.headers["User-Agent"] = IOS
     vid = dy_id(link)
     data = {}
@@ -176,6 +231,10 @@ def douyin(s, link):
                 raise ValueError("这条抖音是图文作品，请换一个视频链接。")
             media = ((row.get("video") or {}).get("play_addr") or {}).get("url_list")
             if media:
+                publish_meta(
+                    send, (row.get("author") or {}).get("nickname"), row.get("create_time")
+                )
+                engagement(send, row.get("statistics"))
                 return row.get("desc") or "抖音 " + vid, media, ref
     raise ValueError(DY_ERROR)
 
@@ -207,6 +266,12 @@ def xhs_note(data, vid, send=None):
     if key and re.fullmatch(r"[\w./-]+", key):
         urls.append("https://sns-video-bd.xhscdn.com/" + key)
     if send:
+        publish_meta(
+            send,
+            (note.get("user") or {}).get("nickname"),
+            note.get("time") or note.get("createTime"),
+        )
+        engagement(send, note.get("interactInfo"))
         send(
             caption="\n".join(
                 dict.fromkeys(
@@ -365,6 +430,10 @@ def youtube(link, tmp, send):
         "--print",
         "before_dl:TITLE %(title)j",
         "--print",
+        "before_dl:UPLOADER %(uploader)j",
+        "--print",
+        "before_dl:DATE %(upload_date)j",
+        "--print",
         "before_dl:DESC %(description)j",
         "--print",
         "after_move:PATH %(filepath)j",
@@ -396,6 +465,15 @@ def youtube(link, tmp, send):
             if line.startswith("TITLE "):
                 title = clean(json.loads(line[6:]))
                 send(title=title, status="下载视频", progress=0.02)
+            elif line.startswith("UPLOADER "):
+                try:
+                    publish_meta(send, json.loads(line[9:]), None)
+                except ValueError:
+                    pass
+            elif line.startswith("DATE "):
+                date = line[5:].strip('"')
+                if re.fullmatch(r"\d{8}", date):
+                    send(published=f"{date[:4]}-{date[4:6]}-{date[6:]}")
             elif line.startswith("DESC "):
                 try:
                     desc = json.loads(line[5:])
@@ -446,7 +524,7 @@ def download(link, tmp, send):
         s.trust_env = False
         s.headers.update({"Accept-Language": "zh-CN,zh;q=0.9", "User-Agent": WEB})
         try:
-            info = douyin(s, link) if is_dy else xiaohongshu(s, link, send)
+            info = douyin(s, link, send) if is_dy else xiaohongshu(s, link, send)
             if is_dy:
                 send(caption=str(info[0])[:6000])
             return stream_video(
@@ -467,6 +545,8 @@ URL_PATTERN = re.compile(
 def extract(text):
     seen = set()
     text = text.replace(r"https\://", "https://").replace(r"http\://", "http://")
+    text = re.sub(r"[\u200b-\u200d\ufeff]", "", text).replace("：//", "://")
+    text = re.sub(r"(?i)https?%3a%2f%2f[^\s\u4e00-\u9fff]+", lambda m: unquote(m[0]), text)
     for raw in URL_PATTERN.findall(text):
         if len(raw) > 5000:
             continue
